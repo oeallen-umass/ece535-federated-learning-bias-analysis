@@ -16,8 +16,8 @@ from evaluate import evaluate_model, evaluate_clients
 from results import save_round_results, save_client_results
 
 
+# Sample-weighted aggregation
 def federated_average(client_weights, client_sizes):
-    """Combine client models using dataset-size weighting."""
     total_samples = sum(client_sizes)
     averaged_weights = copy.deepcopy(client_weights[0])
 
@@ -37,12 +37,11 @@ def train_fedavg(
     alpha=0.5,
     seed=42
 ):
-    # Set random seeds for reproducible results
+    # Set random seeds for reproducibility
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
 
-    # Load FashionMNIST dataset
     train_data, test_data = load_data()
 
     # Partition training data across clients
@@ -62,11 +61,8 @@ def train_fedavg(
         )
 
     else:
-        raise ValueError(
-            "Distribution must be 'iid' or 'non_iid'"
-        )
+        raise ValueError("Distribution must be 'iid' or 'non_iid'")
 
-    # Initialize global model
     global_model = FashionCNN()
 
     print(f"Distribution: {distribution}")
@@ -76,25 +72,20 @@ def train_fedavg(
     if distribution == "non_iid":
         print(f"Dirichlet alpha: {alpha}")
 
-    # Store training results
     round_results = []
 
     # Federated training rounds
     for round_num in range(rounds):
-        print(
-            f"\n=== Round {round_num + 1}/{rounds} ===",
-            flush=True
-        )
+        print(f"\nRound {round_num + 1}/{rounds}", flush=True)
 
         client_weights = []
         client_sizes = []
         client_losses = []
 
-        # Train each client independently
+        # Train each client using the current global model
         for client_id, indices in enumerate(clients):
             print(
-                f"Training client {client_id} "
-                f"({len(indices)} images)...",
+                f"Training client {client_id} ({len(indices)} images)",
                 flush=True
             )
 
@@ -108,47 +99,25 @@ def train_fedavg(
             client_sizes.append(len(indices))
             client_losses.append(loss)
 
-        # Aggregate client models using FedAvg
-        new_weights = federated_average(
-            client_weights,
-            client_sizes
-        )
-
+        # Aggregate client models and update the global model
+        new_weights = federated_average(client_weights, client_sizes)
         global_model.load_state_dict(new_weights)
 
-        # Calculate weighted average training loss
+        # Sample-weighted average training loss
         avg_loss = sum(
             loss * size
             for loss, size in zip(client_losses, client_sizes)
         ) / sum(client_sizes)
 
-        # Evaluate global model on full test dataset
-        accuracy = evaluate_model(
-            global_model,
-            test_data
-        )
+        # Evaluate accuracy on the full test dataset
+        accuracy = evaluate_model(global_model, test_data)
 
-        print(
-            f"Round {round_num + 1} average loss: "
-            f"{avg_loss:.4f}",
-            flush=True
-        )
+        print(f"Round {round_num + 1} average loss: {avg_loss:.4f}", flush=True)
+        print(f"Round {round_num + 1} test accuracy: {accuracy:.2f}%", flush=True)
 
-        print(
-            f"Round {round_num + 1} test accuracy: "
-            f"{accuracy:.2f}%",
-            flush=True
-        )
+        round_results.append((round_num + 1, avg_loss, accuracy))
 
-        # Record round results
-        round_results.append((
-            round_num + 1,
-            avg_loss,
-            accuracy
-        ))
-
-    # Create held-out test partitions matching
-    # each client's training class distribution
+    # Create test partitions based on client training distributions
     client_test_partitions = partition_test_like_train(
         train_data,
         test_data,
@@ -156,8 +125,7 @@ def train_fedavg(
         seed=seed
     )
 
-    # Evaluate fairness across clients
-    print("\n=== Per-Client Fairness Evaluation ===")
+    print("\nPer-client fairness evaluation")
 
     client_accuracies = evaluate_clients(
         global_model,
@@ -165,20 +133,10 @@ def train_fedavg(
         client_test_partitions
     )
 
-    # Save training and fairness results
-    save_round_results(
-        "fedavg",
-        distribution,
-        round_results
-    )
+    save_round_results("fedavg", distribution, round_results)
+    save_client_results("fedavg", distribution, client_accuracies)
 
-    save_client_results(
-        "fedavg",
-        distribution,
-        client_accuracies
-    )
-
-    print("\nFedAvg training complete!")
+    print("\nFedAvg training complete")
 
     return global_model
 

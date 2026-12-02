@@ -19,41 +19,33 @@ from evaluate import (
 )
 from results import save_round_results, save_client_results
 
-
+# Aggregate client models using adaptive mixture weights
 def afl_average(client_weights, mixture_weights):
-    """
-    Combine local models using adaptive client weights.
-    """
-
     averaged_weights = copy.deepcopy(client_weights[0])
 
     for key in averaged_weights:
         averaged_weights[key] = sum(
             state[key] * float(weight)
-            for state, weight in zip(
-                client_weights,
-                mixture_weights
-            )
+            for state, weight in zip(client_weights, mixture_weights)
         )
 
     return averaged_weights
 
 
+# Client-level AFL approximation
+# Update client weights using exponentiated gradient
 def update_mixture_weights(
     mixture_weights,
     client_losses,
     step_size=0.1
 ):
-    """
-    Increase weights for clients with higher global model losses.
-    Uses exponentiated-gradient updates.
-    """
-
     losses = np.asarray(client_losses, dtype=float)
 
+    # Subtract maximum score for numerical stability
     scores = step_size * losses
     scores = scores - np.max(scores)
 
+    # Increase the relative weights of high-loss clients
     new_weights = mixture_weights * np.exp(scores)
     new_weights = new_weights / new_weights.sum()
 
@@ -68,15 +60,15 @@ def train_afl(
     mixture_lr=0.1,
     seed=42
 ):
-
+    # Set random seeds for reproducibility
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
 
     train_data, test_data = load_data()
 
+    # Partition training data across clients
     if distribution == "iid":
-
         clients = partition_iid(
             train_data,
             num_clients=num_clients,
@@ -84,7 +76,6 @@ def train_afl(
         )
 
     elif distribution == "non_iid":
-
         clients = partition_non_iid(
             train_data,
             num_clients=num_clients,
@@ -93,10 +84,7 @@ def train_afl(
         )
 
     else:
-
-        raise ValueError(
-            "Distribution must be 'iid' or 'non_iid'"
-        )
+        raise ValueError("Distribution must be 'iid' or 'non_iid'")
 
     global_model = FashionCNN()
 
@@ -105,18 +93,18 @@ def train_afl(
 
     round_results = []
 
-    print("Algorithm: AFL (global loss weighting)")
+    print("Algorithm: AFL")
     print(f"Distribution: {distribution}")
-    print(f"Clients: {num_clients}")
-    print(f"Rounds: {rounds}")
+    print(f"Number of clients: {num_clients}")
+    print(f"Training rounds: {rounds}")
     print(f"Mixture learning rate: {mixture_lr}")
 
-    for round_num in range(rounds):
+    if distribution == "non_iid":
+        print(f"Dirichlet alpha: {alpha}")
 
-        print(
-            f"\n=== Round {round_num + 1}/{rounds} ===",
-            flush=True
-        )
+    # Federated training rounds
+    for round_num in range(rounds):
+        print(f"\nRound {round_num + 1}/{rounds}", flush=True)
 
         client_weights = []
         client_sizes = []
@@ -124,7 +112,6 @@ def train_afl(
         local_training_losses = []
 
         for client_id, indices in enumerate(clients):
-
             # Measure global model loss before local training
             global_loss = evaluate_loss(
                 global_model,
@@ -139,7 +126,6 @@ def train_afl(
                 flush=True
             )
 
-            # Train local model
             weights, local_loss = train_client(
                 global_model,
                 train_data,
@@ -151,56 +137,32 @@ def train_afl(
             client_losses.append(global_loss)
             local_training_losses.append(local_loss)
 
-        # Update persistent client mixture weights
+        # Update client weights from the previous round
         mixture_weights = update_mixture_weights(
             mixture_weights,
             client_losses,
             step_size=mixture_lr
         )
 
-        # Aggregate local models
-        new_weights = afl_average(
-            client_weights,
-            mixture_weights
-        )
-
+        # Aggregate client models and update the global model
+        new_weights = afl_average(client_weights, mixture_weights)
         global_model.load_state_dict(new_weights)
 
-        # Calculate comparable training loss
+        # Sample-weighted average training loss
         avg_loss = sum(
             loss * size
-            for loss, size in zip(
-                local_training_losses,
-                client_sizes
-            )
+            for loss, size in zip(local_training_losses, client_sizes)
         ) / sum(client_sizes)
 
-        accuracy = evaluate_model(
-            global_model,
-            test_data
-        )
+        accuracy = evaluate_model(global_model, test_data)
 
-        print(
-            f"Round {round_num + 1} average loss: "
-            f"{avg_loss:.4f}"
-        )
+        print(f"Round {round_num + 1} average loss: {avg_loss:.4f}")
+        print(f"Round {round_num + 1} test accuracy: {accuracy:.2f}%")
+        print("AFL mixture weights:", np.round(mixture_weights, 3).tolist())
 
-        print(
-            f"Round {round_num + 1} test accuracy: "
-            f"{accuracy:.2f}%"
-        )
+        round_results.append((round_num + 1, avg_loss, accuracy))
 
-        print(
-            "AFL mixture weights:",
-            np.round(mixture_weights, 3).tolist()
-        )
-
-        round_results.append((
-            round_num + 1,
-            avg_loss,
-            accuracy
-        ))
-
+    # Create test partitions based on client training distributions
     client_test_partitions = partition_test_like_train(
         train_data,
         test_data,
@@ -208,7 +170,7 @@ def train_afl(
         seed=seed
     )
 
-    print("\n=== Per-Client Fairness Evaluation ===")
+    print("\nPer-client fairness evaluation")
 
     client_accuracies = evaluate_clients(
         global_model,
@@ -216,19 +178,10 @@ def train_afl(
         client_test_partitions
     )
 
-    save_round_results(
-        "afl",
-        distribution,
-        round_results
-    )
+    save_round_results("afl", distribution, round_results)
+    save_client_results("afl", distribution, client_accuracies)
 
-    save_client_results(
-        "afl",
-        distribution,
-        client_accuracies
-    )
-
-    print("\nAFL training complete!")
+    print("\nAFL training complete")
 
     return global_model
 
