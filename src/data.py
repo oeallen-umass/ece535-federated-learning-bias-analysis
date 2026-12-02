@@ -1,6 +1,5 @@
 from torchvision import datasets, transforms
 
-
 def load_data():
     transform = transforms.ToTensor()
 
