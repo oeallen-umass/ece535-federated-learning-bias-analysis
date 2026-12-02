@@ -71,6 +71,6 @@ if __name__ == "__main__":
         clients[0]
     )
 
-    print("Training complete!")
+    print("Training complete")
     print(f"Average training loss: {loss:.4f}")
     print("Model parameters updated:", len(updated_weights))
