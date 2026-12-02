@@ -12,22 +12,25 @@ from partition import (
     partition_test_like_train
 )
 from client import train_client
-from evaluate import evaluate_model, evaluate_clients
+from evaluate import (
+    evaluate_model,
+    evaluate_clients,
+    evaluate_loss
+)
 from results import save_round_results, save_client_results
 
 
 def term_average(client_weights, client_sizes, client_losses, tilt=1.0):
     """
     Aggregate client models with greater weight on high-loss clients.
-    This is a simplified client-level TERM approximation.
+    Simplified client-level TERM approximation.
     """
+
     sizes = np.asarray(client_sizes, dtype=float)
     losses = np.asarray(client_losses, dtype=float)
 
-    # Start with FedAvg dataset-size weights
     base_weights = sizes / sizes.sum()
 
-    # Exponential loss weighting with numerical stabilization
     scores = tilt * losses
     scores = scores - np.max(scores)
 
@@ -53,6 +56,7 @@ def train_term(
     tilt=1.0,
     seed=42
 ):
+
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -65,6 +69,7 @@ def train_term(
             num_clients=num_clients,
             seed=seed
         )
+
     elif distribution == "non_iid":
         clients = partition_non_iid(
             train_data,
@@ -72,32 +77,51 @@ def train_term(
             alpha=alpha,
             seed=seed
         )
+
     else:
-        raise ValueError("Distribution must be 'iid' or 'non_iid'")
+        raise ValueError(
+            "Distribution must be 'iid' or 'non_iid'"
+        )
 
     global_model = FashionCNN()
     round_results = []
 
-    print("Algorithm: TERM (simplified)")
+    print("Algorithm: TERM (global loss weighting)")
     print(f"Distribution: {distribution}")
     print(f"Clients: {num_clients}")
     print(f"Rounds: {rounds}")
     print(f"Tilt: {tilt}")
 
     for round_num in range(rounds):
-        print(f"\n=== Round {round_num + 1}/{rounds} ===", flush=True)
+
+        print(
+            f"\n=== Round {round_num + 1}/{rounds} ===",
+            flush=True
+        )
 
         client_weights = []
         client_sizes = []
         client_losses = []
+        local_training_losses = []
 
         for client_id, indices in enumerate(clients):
+
+            # Measure loss before local training
+            global_loss = evaluate_loss(
+                global_model,
+                train_data,
+                indices
+            )
+
             print(
-                f"Training client {client_id} ({len(indices)} images)...",
+                f"Training client {client_id} "
+                f"({len(indices)} images) | "
+                f"Global loss: {global_loss:.4f}",
                 flush=True
             )
 
-            weights, loss = train_client(
+            # Train the local model
+            weights, local_loss = train_client(
                 global_model,
                 train_data,
                 indices
@@ -105,8 +129,10 @@ def train_term(
 
             client_weights.append(weights)
             client_sizes.append(len(indices))
-            client_losses.append(loss)
+            client_losses.append(global_loss)
+            local_training_losses.append(local_loss)
 
+        # Aggregate using global model losses
         new_weights, aggregation_weights = term_average(
             client_weights,
             client_sizes,
@@ -116,21 +142,40 @@ def train_term(
 
         global_model.load_state_dict(new_weights)
 
+        # Preserve comparable training loss metric
         avg_loss = sum(
             loss * size
-            for loss, size in zip(client_losses, client_sizes)
+            for loss, size in zip(
+                local_training_losses,
+                client_sizes
+            )
         ) / sum(client_sizes)
 
-        accuracy = evaluate_model(global_model, test_data)
+        accuracy = evaluate_model(
+            global_model,
+            test_data
+        )
 
-        print(f"Round {round_num + 1} average loss: {avg_loss:.4f}")
-        print(f"Round {round_num + 1} test accuracy: {accuracy:.2f}%")
+        print(
+            f"Round {round_num + 1} average loss: "
+            f"{avg_loss:.4f}"
+        )
+
+        print(
+            f"Round {round_num + 1} test accuracy: "
+            f"{accuracy:.2f}%"
+        )
+
         print(
             "Aggregation weights:",
             np.round(aggregation_weights, 3).tolist()
         )
 
-        round_results.append((round_num + 1, avg_loss, accuracy))
+        round_results.append((
+            round_num + 1,
+            avg_loss,
+            accuracy
+        ))
 
     client_test_partitions = partition_test_like_train(
         train_data,
@@ -147,10 +192,20 @@ def train_term(
         client_test_partitions
     )
 
-    save_round_results("term", distribution, round_results)
-    save_client_results("term", distribution, client_accuracies)
+    save_round_results(
+        "term",
+        distribution,
+        round_results
+    )
+
+    save_client_results(
+        "term",
+        distribution,
+        client_accuracies
+    )
 
     print("\nTERM training complete!")
+
     return global_model
 
 
