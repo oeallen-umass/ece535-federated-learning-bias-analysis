@@ -14,7 +14,6 @@ from partition import (
     partition_test_like_train
 )
 
-
 # Experiment configuration
 ROUNDS = 10
 NUM_CLIENTS = 10
@@ -31,9 +30,7 @@ CONFIGURATIONS = [
 ]
 
 RESULTS_DIR = Path("results")
-
 EXPERIMENT_DIR = RESULTS_DIR / "final_experiments_v1"
-
 
 ALGORITHMS = [
     ("fedavg", train_fedavg, {}),
@@ -42,19 +39,17 @@ ALGORITHMS = [
 ]
 
 
+# Create a unique directory for each experiment
 def get_run_directory(algorithm, distribution, alpha, seed):
-
     if distribution == "iid":
         name = f"{algorithm}_iid_seed{seed}"
     else:
-        name = (
-            f"{algorithm}_non_iid_"
-            f"alpha{alpha}_seed{seed}"
-        )
+        name = f"{algorithm}_non_iid_alpha{alpha}_seed{seed}"
 
     return EXPERIMENT_DIR / name
 
 
+# Check that every client has training and test data
 def validate_partitions(
     train_data,
     test_data,
@@ -62,9 +57,7 @@ def validate_partitions(
     alpha,
     seed
 ):
-
     if distribution == "iid":
-
         clients = partition_iid(
             train_data,
             num_clients=NUM_CLIENTS,
@@ -72,7 +65,6 @@ def validate_partitions(
         )
 
     else:
-
         clients = partition_non_iid(
             train_data,
             num_clients=NUM_CLIENTS,
@@ -91,7 +83,6 @@ def validate_partitions(
     test_sizes = [len(indices) for indices in test_clients]
 
     if min(train_sizes) == 0 or min(test_sizes) == 0:
-
         raise ValueError(
             f"Empty client detected: "
             f"{distribution}, alpha={alpha}, seed={seed}"
@@ -100,38 +91,23 @@ def validate_partitions(
     return train_sizes, test_sizes
 
 
-def archive_results(
-    algorithm,
-    distribution,
-    run_directory
-):
-
-    run_directory.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+# Copy results into the experiment directory before the next run
+def archive_results(algorithm, distribution, run_directory):
+    run_directory.mkdir(parents=True, exist_ok=True)
 
     for suffix in ["rounds", "clients"]:
-
-        filename = (
-            f"{algorithm}_{distribution}_{suffix}.csv"
-        )
+        filename = f"{algorithm}_{distribution}_{suffix}.csv"
 
         source = RESULTS_DIR / filename
-
         destination = run_directory / f"{suffix}.csv"
 
         shutil.copy2(source, destination)
 
 
 def run_experiments():
-
     start_time = time.time()
 
-    EXPERIMENT_DIR.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+    EXPERIMENT_DIR.mkdir(parents=True, exist_ok=True)
 
     config = {
         "rounds": ROUNDS,
@@ -149,8 +125,8 @@ def run_experiments():
 
     config_path = EXPERIMENT_DIR / "config.json"
 
+    # Prevent experiments with different settings from being mixed
     if config_path.exists():
-
         with open(config_path, "r") as file:
             previous_config = json.load(file)
 
@@ -161,21 +137,18 @@ def run_experiments():
             )
 
     else:
-
         with open(config_path, "w") as file:
             json.dump(config, file, indent=4)
 
     train_data, test_data = load_data()
 
     # Validate all partitions before training
-    print("\nValidating experiment configurations...")
+    print("\nValidating experiment configurations")
 
     partition_info = {}
 
     for distribution, alpha in CONFIGURATIONS:
-
         for seed in SEEDS:
-
             train_sizes, test_sizes = validate_partitions(
                 train_data,
                 test_data,
@@ -184,9 +157,10 @@ def run_experiments():
                 seed
             )
 
-            partition_info[
-                (distribution, alpha, seed)
-            ] = (train_sizes, test_sizes)
+            partition_info[(distribution, alpha, seed)] = (
+                train_sizes,
+                test_sizes
+            )
 
             print(
                 f"{distribution} | "
@@ -205,12 +179,10 @@ def run_experiments():
     completed = 0
     skipped = 0
 
+    # Run each algorithm across all distributions and seeds
     for distribution, alpha in CONFIGURATIONS:
-
         for seed in SEEDS:
-
             for name, train_function, extra_args in ALGORITHMS:
-
                 experiment_number += 1
 
                 run_directory = get_run_directory(
@@ -220,37 +192,24 @@ def run_experiments():
                     seed
                 )
 
-                completed_file = (
-                    run_directory / "completed.json"
-                )
+                completed_file = run_directory / "completed.json"
 
+                # Skip experiments that already have saved results
                 if (
                     completed_file.exists()
                     and (run_directory / "rounds.csv").exists()
                     and (run_directory / "clients.csv").exists()
                 ):
-
-                    print(
-                        f"Skipping completed experiment: "
-                        f"{run_directory.name}"
-                    )
+                    print(f"Skipping completed experiment: {run_directory.name}")
 
                     skipped += 1
                     continue
 
-                print("\n" + "=" * 60)
-
-                print(
-                    f"EXPERIMENT {experiment_number}/"
-                    f"{total_experiments}"
-                )
-
+                print(f"\nExperiment {experiment_number}/{total_experiments}")
                 print(f"Algorithm: {name.upper()}")
                 print(f"Distribution: {distribution}")
                 print(f"Alpha: {alpha}")
                 print(f"Seed: {seed}")
-
-                print("=" * 60)
 
                 experiment_start = time.time()
 
@@ -263,11 +222,7 @@ def run_experiments():
                     **extra_args
                 )
 
-                archive_results(
-                    name,
-                    distribution,
-                    run_directory
-                )
+                archive_results(name, distribution, run_directory)
 
                 elapsed = time.time() - experiment_start
 
@@ -275,6 +230,7 @@ def run_experiments():
                     (distribution, alpha, seed)
                 ]
 
+                # Record experiment settings, runtime and client sizes
                 metadata = {
                     "algorithm": name,
                     "distribution": distribution,
@@ -291,24 +247,16 @@ def run_experiments():
 
                 completed += 1
 
-                print(
-                    f"\nExperiment completed in "
-                    f"{elapsed / 60:.2f} minutes"
-                )
-
-                print(
-                    f"Results saved to: {run_directory}"
-                )
+                print(f"\nExperiment completed in {elapsed / 60:.2f} minutes")
+                print(f"Results saved to: {run_directory}")
 
     total_time = time.time() - start_time
 
-    print("\n" + "=" * 60)
-    print("ALL EXPERIMENTS COMPLETE")
+    print("\nExperiment summary")
     print(f"New experiments completed: {completed}")
     print(f"Previously completed: {skipped}")
     print(f"Total time: {total_time / 60:.2f} minutes")
     print(f"Results directory: {EXPERIMENT_DIR}")
-    print("=" * 60)
 
 
 if __name__ == "__main__":
