@@ -1,11 +1,11 @@
 import torch
 import torch.nn as nn
 
-
 class FashionCNN(nn.Module):
     def __init__(self):
         super().__init__()
 
+         # Feature extraction using two convolutional layers
         self.features = nn.Sequential(
             nn.Conv2d(1, 16, kernel_size=3, padding=1),
             nn.ReLU(),
@@ -16,6 +16,8 @@ class FashionCNN(nn.Module):
             nn.MaxPool2d(2)
         )
 
+        # Pooling reduces the image dimensions from 28x28 to 7x7
+        # Classifier maps the extracted features to 10 clothing classes
         self.classifier = nn.Sequential(
             nn.Flatten(),
             nn.Linear(32 * 7 * 7, 64),
@@ -31,7 +33,7 @@ class FashionCNN(nn.Module):
 if __name__ == "__main__":
     model = FashionCNN()
 
-    # Test the model with 4 fake images
+    # Test the model with 4 fake random images
     sample = torch.randn(4, 1, 28, 28)
     output = model(sample)
 
